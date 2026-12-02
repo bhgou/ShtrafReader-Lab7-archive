@@ -12,6 +12,13 @@ public static class ExcelExporter
     private static readonly XNamespace P = "http://schemas.openxmlformats.org/package/2006/relationships";
     public static void Export(string path, IReadOnlyList<FineEntry> entries)
     {
+        // Проверяем параметры до создания временного файла.
+        if (string.IsNullOrWhiteSpace(path))
+            throw new ArgumentException("Укажите путь к Excel-файлу.", nameof(path));
+        if (!Path.GetExtension(path).Equals(".xlsx", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Укажите файл с расширением .xlsx.", nameof(path));
+        if (entries == null)
+            throw new ArgumentNullException(nameof(entries), "Не передан список штрафов.");
         if (entries.Count == 0) throw new ArgumentException("Нет штрафов для выгрузки.");
         // Записываем рядом во временный файл: не повреждаем существующую книгу при ошибке.
         var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, $".{Guid.NewGuid():N}.xlsx");
@@ -51,9 +58,12 @@ public static class ExcelExporter
                 var data = new XElement(S + "sheetData");
                 data.Add(new XElement(S + "row", new XAttribute("r", 1), new XAttribute("ht", 28), new XAttribute("customHeight", 1),
                     headers.Select((h, i) => TextCell($"{(char)('A' + i)}1", h, 1))));
+                // Считаем итог во время записи строк, без повторного обхода списка.
+                decimal total = 0;
                 for (var i = 0; i < entries.Count; i++)
                 {
                     var e = entries[i]; var n = i + 2;
+                    total += e.Amount ?? 0;
                     data.Add(new XElement(S + "row", new XAttribute("r", n),
                         NumberCell($"A{n}", i + 1), TextCell($"B{n}", e.FineNumber), TextCell($"C{n}", e.VehicleNumber), TextCell($"D{n}", e.Owner),
                         e.Date is { } date ? NumberCell($"E{n}", (decimal)date.ToOADate(), 2) : TextCell($"E{n}", ""),
@@ -63,7 +73,7 @@ public static class ExcelExporter
                 data.Add(new XElement(S + "row", new XAttribute("r", totalRow), TextCell($"E{totalRow}", "Итого"),
                     new XElement(S + "c", new XAttribute("r", $"F{totalRow}"), new XAttribute("s", 3),
                         new XElement(S + "f", $"SUM(F2:F{entries.Count + 1})"),
-                        new XElement(S + "v", entries.Sum(x => x.Amount ?? 0).ToString(CultureInfo.InvariantCulture)))));
+                        new XElement(S + "v", total.ToString(CultureInfo.InvariantCulture)))));
                 double[] widths = [7, 28, 15, 38, 24, 19, 28, 12, 15];
                 Write(archive, "xl/worksheets/sheet1.xml", new XElement(S + "worksheet",
                     new XElement(S + "sheetViews", new XElement(S + "sheetView", new XAttribute("workbookViewId", 0),
@@ -71,6 +81,7 @@ public static class ExcelExporter
                     new XElement(S + "cols", widths.Select((w, i) => new XElement(S + "col", new XAttribute("min", i + 1), new XAttribute("max", i + 1), new XAttribute("width", w), new XAttribute("customWidth", 1)))),
                     data, new XElement(S + "autoFilter", new XAttribute("ref", $"A1:I{entries.Count + 1}"))));
             }
+            // Заменяем итоговый файл только после успешной записи всей книги.
             File.Move(temporary, path, true);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
